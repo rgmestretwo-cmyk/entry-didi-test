@@ -105,6 +105,16 @@ textarea{font:inherit;font-size:16px;width:100%;min-height:120px;padding:10px;bo
 .gatemsg{display:none;background:#fff1d6;border:2px solid #c98a12;border-radius:12px;padding:8px 10px;font-size:16px;font-weight:600;line-height:1.3;margin:8px 0 0;color:#111}
 .okmsg{background:#e3f2e6;border:2px solid #1f5f3f;border-radius:12px;padding:8px 10px;font-size:16px;font-weight:600;margin:8px 0 0}
 .ok{color:#1f5f3f;font-weight:700}
+/* D7: the 11-line Entry card, numbered 01 to 11, large type */
+.card.e11{font-size:21px;line-height:1.3;padding:6px 12px}
+.card.e11 .ln{display:flex;align-items:baseline;padding:2px 0;border-bottom:1px solid #e1ebe3}
+.card.e11 .ln:last-child{border-bottom:0}
+.card.e11 .no{flex:0 0 1.7em;font-weight:700;color:#1f5f3f}
+.card.e11 .lb{flex:0 0 4.9em;font-weight:600;color:#333}
+.card.e11 .vl{flex:1 1 auto;min-width:0;font-weight:700;overflow-wrap:anywhere}
+.card.e11 .vl .muted{font-weight:400}
+.card.e11 .tapln{border:1px dashed #c98a12}
+h1.cardtitle{font-size:26px;margin:2px 0 8px}
 </style>
 </head>
 <body>
@@ -115,13 +125,15 @@ textarea{font:inherit;font-size:16px;width:100%;min-height:120px;padding:10px;bo
 var SEED = { entities: [], accounts: [], categories: [], payees: [] };
 var ALIASES = {};
 var FIELDS = {
-  expense: [['entity','Entity','entity'],['date','Date','date'],['check','Check #','check'],['payee','Payee','payee'],['account','Account','account'],['category','Category','category'],['amount','Amount','amount'],['memo','Memo','memo']],
-  deposit: [['entity','Entity','entity'],['date','Date','date'],['payee','From','payee'],['account','Account','account'],['category','Category','category'],['amount','Amount','amount'],['memo','Memo','memo']],
-  transfer:[['entity','Entity','entity'],['date','Date','date'],['account','From account','account'],['to_account','To account','account'],['amount','Amount','amount'],['memo','Memo','memo']]
+  expense: [['entity','Entity','entity'],['date','Date','date'],['check','Check #','check'],['payee','Payee','payee'],['account','Account','account'],['category','Category','category'],['amount','Amount','amount'],['tip','Tip info','tip'],['memo','Memo','memo'],['tags','Tags','tags']],
+  deposit: [['entity','Entity','entity'],['date','Date','date'],['check','Check #','check'],['payee','Payee','payee'],['account','Account','account'],['category','Category','category'],['amount','Amount','amount'],['tip','Tip info','tip'],['memo','Memo','memo'],['tags','Tags','tags']],
+  transfer:[['entity','Entity','entity'],['date','Date','date'],['check','Check #','check'],['account','From account','account'],['to_account','To account','account'],['category','Category','category'],['amount','Amount','amount'],['tip','Tip info','tip'],['memo','Memo','memo'],['tags','Tags','tags']]
 };
-var PROMPT = {entity:'Entity?',date:'Date?',check:'Check #?',payee:'Payee?',account:'Account?',to_account:'To account?',category:'Category?',amount:'Amount?',memo:'Memo?'};
+var PROMPT = {entity:'Entity?',date:'Date?',check:'Check #?',payee:'Payee?',account:'Account?',to_account:'To account?',category:'Category?',amount:'Amount?',tip:'Tip info?',memo:'Memo?',tags:'Tags?'};
+var CURRENCIES = ['USD','RD$']; // Didi: dollars and Dominican pesos
+var DEFAULT_CUR = 'USD';
 var TYPE_LABEL = {expense:'Expense',deposit:'Deposit',transfer:'Transfer'};
-var APP_VERSION = 'D6';
+var APP_VERSION = 'D7';
 // Per-app settings (a separate build may replace this line): storage key prefix, display name, built-in approved memorized list
 var APP = {store:'entrydidi2.', name:'Entry Didi', builtinMem:null};
 var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -181,6 +193,18 @@ function parseAmt(s){ s=String(s||'').replace(/\s/g,''); if(!s) return '';
   if(/,\d{1,2}$/.test(s)) s=s.replace(/\./g,'').replace(',','.'); else s=s.replace(/,/g,'');
   if(/^\d+\.\d{3}$/.test(s)) s=s.replace('.','');
   var n=parseFloat(s); return isNaN(n)?'':String(Math.round(n*100)/100); }
+// Card date: YYMMDD (261208 = 8 December 2026). Stored dates stay YYYY-MM-DD.
+function fmtDateYY(s){ if(!s) return ''; var p=String(s).split('-'); if(p.length!==3) return s; return p[0].slice(2)+p[1]+p[2]; }
+function curSym(cur){ cur=String(cur||DEFAULT_CUR); return cur==='USD'?'US$':cur; }
+// Card amount: sign, then currency symbol, then amount with two decimals: -US$10.50, +US$3,000.00, -RD$500.00
+function fmtCardAmt(type, cur, a, side){
+  if(a===''||a==null) return '';
+  var n=Math.abs(+a); if(isNaN(n)) return '';
+  var num=n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  var sign = type==='deposit' ? '+' : '-';
+  if(type==='transfer' && side==='to') sign='+';
+  return sign+curSym(cur)+num;
+}
 function fmtAmt(cur, a){ if(a===''||a==null) return '(blank)'; var n=+a; return (cur||'ARS')+' '+n.toLocaleString('en-US',{minimumFractionDigits:(n%1?2:0),maximumFractionDigits:2}); }
 function show(v){ return v ? esc(v) : '<span class="muted">(blank)</span>'; }
 function $(id){ return document.getElementById(id); }
@@ -234,11 +258,11 @@ function addImported(list){
 }
 function markLink(t){ var i=String(t).indexOf('mem='); if(i<0) return; var raw=String(t).slice(i+4).trim(), k=linkKey(raw), d=load('links',[]); if(d.indexOf(k)<0){ d.push(k); save('links',d); } }
 function applyIncoming(t){
-  var data=parseMemData(t), owner=readOwner(data), L=listsFromMemData(data, false);
-  if(!owner && !L) throw new Error('empty');
+  var data=parseMemData(t), owner=readOwner(data), L=listsFromMemData(data, false), MZ=memorizedFromData(data);
+  if(!owner && !L && !MZ) throw new Error('empty');
   if(owner) save('owner', owner);
   markLink(t);
-  if(L){ applyLists(L); return {hasLists:true, msg:'✓ Payees and categories are ready.'}; }
+  if(L||MZ){ applyLists(L, MZ); return {hasLists:true, msg: MZ ? '✓ Payees, categories and memorized payees are ready.' : '✓ Payees and categories are ready.'}; }
   return {hasLists:false, msg: owner ? '✓ Name saved' : '✓'};
 }
 function pasteMyList(){
@@ -265,22 +289,23 @@ function renderMemInstall(){
   var how = deferredInstall ? '<button class="big" id="inst">Install '+nm+'</button>' :
     isIOS() ? '<p class="hint step">Tap <b>•••</b> at the bottom right, then <b>Share</b>, then scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</p><p class="hint">(Older iPhones: tap <b>Share ⬆︎</b> at the bottom, then <b>Add to Home Screen</b>, then <b>Add</b>.)</p>' :
     '<p class="hint step">Tap the menu <b>⋮</b> at the top right, then <b>Install app</b> or <b>Add to Home screen</b>.</p>';
-  app.innerHTML = hdr('')+'<div class="okmsg" style="font-size:20px">✓ Payees and categories are ready.</div>'+
+  app.innerHTML = hdr('')+'<div class="okmsg" style="font-size:20px">'+(listFlash?esc(listFlash):'✓ Payees and categories are ready.')+'</div>'+
     '<h1 class="sm">Now put '+nm+' on your Home Screen</h1>'+how+
     '<p class="hint step">Then open <b>'+nm+'</b> from your Home Screen. The two lists will be there.</p>'+
     '<div class="nav tight"><div class="btns"><button class="b-bk" id="here">Use it here instead</button></div></div>';
   if($('inst')) $('inst').onclick=function(){ var d=deferredInstall; deferredInstall=null; d.prompt(); d.userChoice.then(function(){ render(); }, function(){ render(); }); };
-  $('here').onclick=function(){ flash='✓ Payees and categories are ready.'; screen='home'; render(); };
+  $('here').onclick=function(){ flash=listFlash||'✓ Payees and categories are ready.'; screen='home'; render(); };
 }
 function startEntry(t){
-  draft = {type:t, step:0, v:{currency: last.currency||'ARS', date: today()}};
+  draft = {type:t, step:0, v:{currency: (CURRENCIES.indexOf(last.currency)>=0?last.currency:DEFAULT_CUR), date: today()}};
   if(last.entity) draft.v.entity = last.entity;
+  else if(lists.entities && lists.entities.length===1) draft.v.entity = lists.entities[0]; // only one entity in the private link (Didi)
   editing=false; save('draft', draft); screen='field'; render();
 }
 function curField(){ return FIELDS[draft.type][draft.step]; }
 function renderField(){
   var f = curField(), key=f[0], label=f[1], kind=f[2], fs=FIELDS[draft.type], v=draft.v[key];
-  var h = hdr(TYPE_LABEL[draft.type]+' · '+(draft.step+1)+' of '+fs.length) + '<h1>'+esc(key==='payee'&&draft.type==='deposit'?'From?':key==='account'&&draft.type==='transfer'?'From account?':key==='account'&&draft.type==='deposit'?'Into account?':PROMPT[key])+'</h1>';
+  var h = hdr(TYPE_LABEL[draft.type]+' · '+(draft.step+1)+' of '+fs.length) + '<h1>'+esc(key==='account'&&draft.type==='transfer'?'From account?':key==='account'&&draft.type==='deposit'?'Into account?':PROMPT[key])+'</h1>';
   if(kind==='entity' || kind==='account' || kind==='payee' || kind==='category'){
     app.className='fixedh';
     var ln = listFor(key), opts = lists[ln].slice();
@@ -292,12 +317,13 @@ function renderField(){
       '<div class="chips"><button class="chip" data-d="0">Today</button><button class="chip" data-d="-1">Yesterday</button></div>'+
       '<div class="step" id="dshow">'+esc(fmtDate(v||today()))+'</div>';
   } else if(kind==='amount'){
-    var c = draft.v.currency||'ARS';
-    h += '<div class="row"><button class="cur'+(c==='ARS'?' sel':'')+'" data-c="ARS">ARS</button><button class="cur'+(c==='USD'?' sel':'')+'" data-c="USD">USD</button>'+
+    var c = draft.v.currency||DEFAULT_CUR;
+    h += '<div class="row">'+CURRENCIES.map(function(x){ return '<button class="cur'+(c===x?' sel':'')+'" data-c="'+esc(x)+'">'+esc(curSym(x))+'</button>'; }).join('')+
       '<input id="inp" inputmode="decimal" autocomplete="off" placeholder="0" value="'+esc(v||'')+'"></div>';
   } else {
     h += '<input id="inp" autocomplete="off" autocapitalize="'+(kind==='check'?'off':'sentences')+'" '+(kind==='check'?'inputmode="text"':'')+' placeholder="Type or tap the mic on the keyboard" value="'+esc(v||'')+'">';
     if(kind==='check') h += '<div class="chips"><button class="chip" data-s="none">None</button></div>';
+    if(kind==='tip') h += '<div class="chips"><button class="chip" data-s="none">None</button></div>';
     if(listFor(key)) h += '<div class="chips" id="sugg"></div>';
   }
   h += '<div class="nav"><button class="next" id="next">Next</button><div style="height:10px"></div>'+
@@ -305,7 +331,7 @@ function renderField(){
     '<div class="row"><button class="back" id="back">Back</button><button class="back" id="cancel">Cancel</button></div></div>';
   app.innerHTML = h;
   var inp = $('inp');
-  app.querySelectorAll('.opt').forEach(function(b){ b.onclick=function(){ draft.v[key]=b.dataset.v; advance(); }; });
+  app.querySelectorAll('.opt').forEach(function(b){ b.onclick=function(){ draft.v[key]=b.dataset.v; if(key==='payee') fillFromMemorized(b.dataset.v); advance(); }; });
   var optBox=$('opts');
   if(optBox){ var allOpts=[].slice.call(optBox.querySelectorAll('.opt')); inp.addEventListener('input',function(){
     var order=matchSort(allOpts.map(function(b){ return b.dataset.v; }), inp.value), byV={};
@@ -331,7 +357,7 @@ function renderField(){
     else if(kind==='amount'){ val = parseAmt(val); }
     else if(kind==='date'){ val = val || today(); }
     else val = canon(key,val);
-    draft.v[key]=val; advance();
+    draft.v[key]=val; if(key==='payee' && val) fillFromMemorized(val); advance();
   };
   $('dk').onclick=function(){ draft.v[key] = last[key]||''; if(key==='amount'&&last.currency) draft.v.currency=last.currency; advance(); };
   $('back').onclick=function(){ if(editing){ editing=false; screen='summary'; save('draft',draft); return render(); } if(draft.step>0){ draft.step--; save('draft',draft); render(); } else { draft=null; save('draft',null); screen='home'; render(); } };
@@ -345,19 +371,36 @@ function advance(){
   try{ if(document.activeElement) document.activeElement.blur(); }catch(e){}
   save('draft', draft); render(); window.scrollTo(0,0);
 }
+function cardTitle(e){
+  var who = e.type==='transfer' ? 'Transfer' : (ev(e,'payee')||TYPE_LABEL[e.type]);
+  var d = fmtDateYY(ev(e,'date'));
+  return 'Entry: '+who+(d?' '+d:'');
+}
+// The Entry card: exactly these 11 numbered lines, in this order, for every type (Entry skill).
+var CARD = [['type','Type'],['entity','Entity'],['date','Date'],['check','Check #'],['payee','Payee'],['account','Account'],['category','Category'],['amount','Amount'],['tip','Tip info'],['memo','Memo'],['tags','Tags']];
+function ev(e,k){ return e[k] !== undefined ? e[k] : (e.v?e.v[k]:''); }
 function cardLines(e){
-  var L=[['Type',TYPE_LABEL[e.type]]];
-  FIELDS[e.type].forEach(function(f){
-    var k=f[0], v=e[k] !== undefined ? e[k] : (e.v?e.v[k]:'');
-    if(k==='date') v=fmtDate(v); else if(k==='amount') v=fmtAmt(e.currency||(e.v&&e.v.currency), v); else if(k==='check' && !v) v='';
-    L.push([f[1],v,k]);
+  var cur=e.currency||(e.v&&e.v.currency)||DEFAULT_CUR;
+  return CARD.map(function(c,i){
+    var k=c[0], v=ev(e,k)||'', html=null;
+    if(k==='type') v=TYPE_LABEL[e.type]||'';
+    else if(k==='date') v=fmtDateYY(v);
+    else if(k==='payee' && e.type==='transfer' && !v) v='Transfer';
+    else if(k==='account' && e.type==='transfer') v=[v, ev(e,'to_account')].filter(Boolean).join(' → ');
+    else if(k==='amount'){
+      if(e.type==='transfer' && v!==''){
+        var a1=fmtCardAmt('transfer',cur,v,'from'), a2=fmtCardAmt('transfer',cur,v,'to');
+        html=esc(a1)+' <span class="muted">from</span> '+esc(a2)+' <span class="muted">to</span>'; v=a1+' from '+a2+' to';
+      } else v=fmtCardAmt(e.type,cur,v);
+    }
+    else if(k==='tip' && !v) v='none';
+    return {no:String(i+1).padStart(2,'0'), label:c[1], v:v, k:k, html:html};
   });
-  return L;
 }
 function renderSummary(){
   if(draft.memId) return renderMemSummary();
   var e = flat(draft);
-  var h = hdr(draft.editId?'Editing saved entry':draft.fromMem?'⭐ From memorized':'Check and save')+'<h1 class="sm">'+(draft.editId?'Edit entry':'Summary')+'</h1>'+cardHTML(e, '', draft.fromMem?{memoTap:true}:null)+
+  var h = hdr(draft.editId?'Editing saved entry':draft.fromMem?'⭐ From memorized':'Check and save')+'<h1 class="sm cardtitle">'+esc(cardTitle(e))+'</h1>'+cardHTML(e, '', draft.fromMem?{memoTap:true}:null)+
     '<div class="nav tight"><div class="btns"><button class="b-go" id="save">Save</button></div><div class="btns"><button class="b-ed" id="fix">Edit</button><button class="b-bk" id="cancel">Cancel</button></div></div>';
   app.innerHTML=h;
   $('save').onclick=function(){ var d=findDup(e); if(d){ screen='dup'; dupOf=d; render(); } else commit(e); };
@@ -367,9 +410,10 @@ function renderSummary(){
     if(draft.editId){ if(confirm('Discard changes?')){ viewId=draft.editId; draft=null; save('draft',null); screen='view'; render(); } return; }
     if(confirm('Discard this entry?')){ draft=null; save('draft',null); screen='home'; render(); } };
 }
-function cardHTML(e, extra, opt){ return '<div class="card">'+cardLines(e).map(function(l){
-    if(opt && opt.memoTap && l[2]==='memo') return '<div class="ln tapln" id="memoLine" role="button"><b>'+esc(l[0])+':</b> '+(l[1]?esc(l[1])+' <span class="cue">✎ (tap to change)</span>':'<span class="cue">✎ (tap to add)</span>')+'</div>';
-    return '<div class="ln"><b>'+esc(l[0])+':</b> '+(l[1]==='(blank)'?show(''):show(l[1]))+'</div>'; }).join('')+(extra||'')+'</div>'; }
+function cardHTML(e, extra, opt){ return '<div class="card e11">'+cardLines(e).map(function(l){
+    var val = l.html ? l.html : (l.v ? esc(l.v) : '');
+    if(opt && opt.memoTap && l.k==='memo') return '<div class="ln tapln" id="memoLine" role="button"><span class="no">'+l.no+'</span><span class="lb">'+esc(l.label)+':</span><span class="vl">'+(l.v?esc(l.v)+' <span class="cue">✎ (tap to change)</span>':'<span class="cue">✎ (tap to add)</span>')+'</span></div>';
+    return '<div class="ln" data-k="'+l.k+'"><span class="no">'+l.no+'</span><span class="lb">'+esc(l.label)+':</span><span class="vl">'+val+'</span></div>'; }).join('')+(extra||'')+'</div>'; }
 var viewId=null;
 function editSaved(id){
   var e=entries.find(function(x){return x.id===id;}); if(!e) return;
@@ -379,7 +423,7 @@ function editSaved(id){
 function renderView(justSaved){
   var e=entries.find(function(x){return x.id===viewId;});
   if(!e){ screen=justSaved?'home':'list'; return render(); }
-  app.innerHTML = hdr(justSaved?'Saved':(e.exported_at?'Exported':'Not exported'))+'<h1 class="sm">'+(justSaved?'Saved ✓':'Saved entry')+'</h1>'+cardHTML(e)+
+  app.innerHTML = hdr(justSaved?'Saved ✓':(e.exported_at?'Exported':'Not exported'))+'<h1 class="sm cardtitle">'+esc(cardTitle(e))+'</h1>'+cardHTML(e)+
     '<div class="nav tight">'+(justSaved?
       '<div class="btns"><button class="b-go" id="done">Continue</button><button class="b-ed" id="edit">Edit</button></div>'+
       (memFlash?'<div class="okmsg">'+esc(memFlash)+'</div>':'<div class="btns"><button class="b-mem" id="memo">⭐ Memorize this</button></div><div class="gatemsg" id="gm-memo" role="status" aria-live="polite"></div>')+
@@ -397,9 +441,11 @@ function renderView(justSaved){
 function renderFixPick(){
   app.className='';
   var fs=FIELDS[draft.type];
-  var lines=cardLines(flat(draft)).slice(1);
-  app.innerHTML = hdr('Edit')+'<h1>Edit which?</h1>'+fs.map(function(f,i){ if(draft.memId && (f[0]==='date'||f[0]==='check'||f[0]==='amount')) return ''; var v=lines[i][1]; return '<button class="opt" data-i="'+i+'"><b>'+esc(f[1])+':</b> '+(v&&v!=='(blank)'?esc(v):'<span class="muted">(blank)</span>')+'</button>'; }).join('')+
-    '<button class="opt" data-i="type"><b>Type:</b> '+TYPE_LABEL[draft.type]+'</button><div class="nav"><button class="next" id="back">Back to card</button></div>';
+  var cl=cardLines(flat(draft)), byK={}; cl.forEach(function(l){ byK[l.k]=l; });
+  function ebtn(i, k, label){ var l=byK[k]||{}, v=l.v; return '<button class="opt" data-i="'+i+'"><b>'+(l.no?l.no+' ':'')+esc(label)+':</b> '+(v?esc(v):'<span class="muted">(blank)</span>')+'</button>'; }
+  app.innerHTML = hdr('Edit')+'<h1>Edit which?</h1>'+(draft.memId?'':ebtn('type','type','Type'))+
+    fs.map(function(f,i){ if(draft.memId && (f[0]==='date'||f[0]==='check'||f[0]==='amount'||f[0]==='tip'||f[0]==='tags')) return ''; return ebtn(i, f[0], f[1]); }).join('')+
+    '<div class="nav"><button class="next" id="back">Back to card</button></div>';
   app.querySelectorAll('[data-i]').forEach(function(b){ b.onclick=function(){
     if(b.dataset.i==='type'){ var t=prompt('Type: expense, deposit or transfer?', draft.type); t=(t||'').trim().toLowerCase(); if(FIELDS[t]){ draft.type=t; save('draft',draft);} screen='summary'; return render(); }
     draft.step=+b.dataset.i; editing=true; screen='field'; save('draft',draft); render(); }; });
@@ -407,7 +453,7 @@ function renderFixPick(){
   navSync();
 }
 function flat(d){
-  var e={type:d.type, entity:'',date:'',check:'',payee:'',account:'',to_account:'',category:'',currency:d.v.currency||'ARS',amount:'',memo:''};
+  var e={type:d.type, entity:'',date:'',check:'',payee:'',account:'',to_account:'',category:'',currency:d.v.currency||DEFAULT_CUR,amount:'',tip:'',memo:'',tags:''};
   FIELDS[d.type].forEach(function(f){ e[f[0]] = d.v[f[0]]||''; });
   return e;
 }
@@ -490,16 +536,28 @@ function memorize(e){
   if(old){ old.currency=m.currency; old.memo=m.memo; m=old; } else mem.push(m);
   saveMem(); memFlash='⭐ Memorized as "'+m.name+'". It is now under Memorized on the first screen.'; screen='saved'; render();
 }
+// A memorized payee fills Payee, Account and Category (and Entity). Never the Amount.
+function memorizedFor(payee){
+  var n=String(payee||'').trim().toLowerCase(); if(!n) return null;
+  return mem.find(function(m){ return m.type!=='transfer' && String(m.payee||'').trim().toLowerCase()===n; }) || null;
+}
+function fillFromMemorized(payee){
+  if(!draft || draft.type==='transfer') return;
+  var m=memorizedFor(payee); if(!m) return;
+  if(m.account) draft.v.account=m.account;
+  if(m.category) draft.v.category=m.category;
+  if(m.entity && !draft.v.entity) draft.v.entity=m.entity;
+}
 function recall(id){
   var m=mem.find(function(x){return x.id===id;}); if(!m) return;
-  var v={currency:m.currency||'ARS', date:today(), check:'', amount:''};
+  var v={currency:(CURRENCIES.indexOf(m.currency)>=0?m.currency:DEFAULT_CUR), date:today(), check:'', amount:''};
   MEM_KEYS.forEach(function(k){ v[k]=m[k]||''; });
   draft={type:m.type, step:0, v:v, fromMem:id};
   draft.step=FIELDS[m.type].findIndex(function(f){return f[0]==='amount';}); editing=true; screen='field'; // always ask the amount first
   save('draft',draft); render(); window.scrollTo(0,0);
 }
 function renderMemList(){
-  var h = hdr(listFlash || (mem.length?'Tap one to use it':''))+'<h1 class="sm mh">⭐ Memorized'+(mem.length?' ('+mem.length+')':'')+'</h1>';
+  var h = hdr(mem.length?'Tap one to use it':'')+(listFlash?'<div class="okmsg" style="font-size:18px">'+esc(listFlash)+'</div>':'')+'<h1 class="sm mh">⭐ Memorized'+(mem.length?' ('+mem.length+')':'')+'</h1>';
   if(!mem.length) h += '<div class="scrollarea"><p class="hint" style="font-size:18px;color:#111">Nothing memorized yet.</p><p class="hint">After you save an entry, tap “⭐ Memorize this”. It will appear here for next time.</p></div>';
   else h += '<div class="scrollarea" id="memscroll">'+mem.map(function(m){ return '<button class="memit" data-m="'+esc(m.id)+'"><span class="n">'+esc(m.name)+'</span><span class="d">'+esc(memDesc(m))+'</span></button>'; }).join('')+'</div>';
   h += '<div class="nav tight"><div class="btns"><button class="b-bk" id="manage">Manage</button><button class="b-bk" id="back">Back</button></div><div class="ver">Version '+APP_VERSION+'</div></div>';
@@ -573,12 +631,29 @@ function listsFromMemData(data, requireLists){
 function decodeListPayload(txt){
   return listsFromMemData(parseMemData(txt), true);
 }
-function applyLists(L){
-  if(L.payees) lists.payees=L.payees.slice();
-  if(L.categories) lists.categories=L.categories.slice();
-  if(L.entities && L.entities.length) lists.entities=L.entities.slice();
+// data.memorized: memorized payees [{name,type,payee,account,category,entity}], never an amount
+function memorizedFromData(data){
+  if(!data || typeof data!=='object' || !Array.isArray(data.memorized)) return null;
+  var out=[];
+  data.memorized.forEach(function(x,i){
+    if(!x || typeof x!=='object') return;
+    var type=String(x.type||'expense').toLowerCase(); if(!FIELDS[type]) type='expense';
+    var m={id:'p'+(i+1), type:type, currency:DEFAULT_CUR};
+    MEM_KEYS.forEach(function(k){ m[k]=String(x[k]==null?'':x[k]).trim().slice(0,80); });
+    if(!m.payee) return;
+    m.name=String(x.name||'').trim().slice(0,60) || m.payee;
+    out.push(m);
+  });
+  return out;
+}
+function applyLists(L, memorized){
+  if(L && L.payees) lists.payees=L.payees.slice();
+  if(L && L.categories) lists.categories=L.categories.slice();
+  if(L && L.entities && L.entities.length) lists.entities=L.entities.slice();
+  if(L && L.accounts && L.accounts.length) lists.accounts=L.accounts.slice();
   save('lists_v2', lists);
-  mem=[]; saveMem();
+  mem = memorized ? memorized.slice() : [];
+  saveMem();
   return {payees:lists.payees.length, categories:lists.categories.length};
 }
 // Import an approved list: link with #mem=<base64url JSON>, or paste JSON/base64, or a .json file.
@@ -594,7 +669,7 @@ function decodeMemPayload(txt){
   var out=[];
   arr.forEach(function(x){
     if(!x||typeof x!=='object') return; var type=String(x.type||'expense').toLowerCase(); if(!FIELDS[type]) return;
-    var m={id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), type:type, currency: String(x.currency||'ARS').toUpperCase()==='USD'?'USD':'ARS'}; // amount is never imported
+    var m={id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), type:type, currency: CURRENCIES.indexOf(String(x.currency||''))>=0?String(x.currency):DEFAULT_CUR}; // amount is never imported
     MEM_KEYS.forEach(function(k){ m[k] = FIELDS[type].some(function(f){return f[0]===k;}) ? String(x[k]==null?'':x[k]).trim().slice(0,80) : ''; });
     m.name = String(x.name||'').trim().slice(0,60) || memName(m);
     out.push(m);
@@ -620,7 +695,7 @@ function renderMemImport(){
     '<div class="btns"><button class="b-go" id="chk">Check</button></div><div class="btns"><label class="b-bk" style="flex:1;text-align:center;padding:14px 6px;border-radius:14px;font-size:19px;font-weight:600">Choose file<input type="file" id="file" accept=".json,application/json,text/plain" style="display:none"></label></div>'+
     '<p class="hint" id="err"></p><div class="nav tight"><div class="btns"><button class="b-bk" id="back">Back</button></div></div>';
   app.innerHTML=h;
-  function tryIt(txt){ try{ applyLists(decodeListPayload(txt)); listFlash='✓ Payees and categories are ready.'; flash=listFlash; pendingImport=null; screen='home'; render(); }catch(e){ $('err').textContent='Could not read that list.'; } }
+  function tryIt(txt){ try{ var dd=parseMemData(txt), MZ=memorizedFromData(dd), LL=listsFromMemData(dd,false); if(!LL && !MZ) throw new Error('empty'); applyLists(LL, MZ); listFlash= MZ ? '✓ Payees, categories and memorized payees are ready.' : '✓ Payees and categories are ready.'; flash=listFlash; pendingImport=null; screen='home'; render(); }catch(e){ $('err').textContent='Could not read that list.'; } }
   $('chk').onclick=function(){ tryIt($('txt').value); };
   $('file').onchange=function(){ var f=this.files[0]; if(!f) return; var r=new FileReader(); r.onload=function(){ tryIt(r.result); }; r.readAsText(f); };
   $('back').onclick=function(){ screen='memmanage'; render(); };
@@ -630,31 +705,32 @@ function renderMemImport(){
 function linkKey(raw){ var h=5381; for(var i=0;i<raw.length;i++) h=((h*33)^raw.charCodeAt(i))>>>0; return h.toString(36)+'.'+raw.length; }
 function checkHashImport(){
   if(!/^#mem=/.test(location.hash)) return false;
-  var raw=location.hash.slice(5), key=linkKey(raw), done=load('links',[]), data, L, owner;
+  var raw=location.hash.slice(5), key=linkKey(raw), done=load('links',[]), data, L, owner, MZ;
   try{
     data=parseMemData(raw);
     owner=readOwner(data);
     L=listsFromMemData(data, false);
-    if(!owner && !L) throw new Error('empty');
+    MZ=memorizedFromData(data);
+    if(!owner && !L && !MZ) throw new Error('empty');
   }catch(e){ try{ history.replaceState(history.state,'',location.pathname+location.search); }catch(e2){} flash='Could not read the list link.'; return false; }
   if(owner) save('owner', owner);
   var fresh = done.indexOf(key)<0;
   if(fresh){
-    if(L){ var n=applyLists(L); listFlash='✓ Payees and categories are ready.'; flash=listFlash; installCount=n.payees+n.categories; }
+    if(L || MZ){ var n=applyLists(L, MZ); listFlash= MZ ? '✓ Payees, categories and memorized payees are ready.' : '✓ Payees and categories are ready.'; flash=listFlash; installCount=n.payees+n.categories; }
     else if(owner){ listFlash='✓ Name saved'; flash=listFlash; installCount=0; }
     done.push(key); save('links',done);
   } else { installCount=L?((L.payees||[]).length+(L.categories||[]).length):0; }
-  if(isStandalone()) return (fresh && L) ? 'home' : (fresh && owner) ? 'home' : false;
-  if(L) return 'meminstall';
+  if(isStandalone()) return (fresh && (L||MZ)) ? 'home' : (fresh && owner) ? 'home' : false;
+  if(L||MZ) return 'meminstall';
   return (fresh && owner) ? 'home' : false;
 }
 
 // ---------- list & export ----------
-var COLS=['type','entity','date','check','payee_or_from','account','to_account','category','currency','amount','memo','created_at'];
+var COLS=['type','entity','date','check','payee_or_from','account','to_account','category','currency','amount','tip_info','memo','tags','created_at'];
 function csvCell(s){ s=String(s==null?'':s); return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s; }
 function toCSV(list){
   var rows=[COLS.join(',')];
-  list.forEach(function(e){ rows.push([e.type,e.entity,e.date,e.check,e.payee,e.account,e.to_account,e.category,e.currency,e.amount,e.memo,e.created_at].map(csvCell).join(',')); });
+  list.forEach(function(e){ rows.push([e.type,e.entity,e.date,e.check,e.payee,e.account,e.to_account,e.category,e.currency,e.amount,e.tip||'',e.memo,e.tags||'',e.created_at].map(csvCell).join(',')); });
   return '\ufeff'+rows.join('\r\n')+'\r\n';
 }
 var lastExport=[];
