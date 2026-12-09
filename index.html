@@ -115,6 +115,13 @@ textarea{font:inherit;font-size:16px;width:100%;min-height:120px;padding:10px;bo
 .card.e11 .vl .muted{font-weight:400}
 .card.e11 .tapln{border:1px dashed #c98a12}
 h1.cardtitle{font-size:26px;margin:2px 0 8px}
+/* D8: Viaje Doña Sol switch and suggested categories */
+.trip{display:flex;justify-content:space-between;align-items:center;width:100%;padding:12px 16px;margin:0 0 12px;font-size:21px;font-weight:700;background:#fff;color:#111;border:3px solid #999;border-radius:14px}
+.trip .st{padding:4px 14px;border-radius:20px;background:#eee;color:#555;font-size:19px}
+.trip.on{border-color:#1f5f3f;background:#e3f2e6}
+.trip.on .st{background:#1f5f3f;color:#fff}
+.opt.sug{border-color:#c98a12;background:#fff6d6}
+.optlab{font-size:17px;font-weight:700;color:#555;margin:4px 0 6px}
 </style>
 </head>
 <body>
@@ -133,7 +140,7 @@ var PROMPT = {entity:'Entity?',date:'Date?',check:'Check #?',payee:'Payee?',acco
 var CURRENCIES = ['USD','RD$']; // Didi: dollars and Dominican pesos
 var DEFAULT_CUR = 'USD';
 var TYPE_LABEL = {expense:'Expense',deposit:'Deposit',transfer:'Transfer'};
-var APP_VERSION = 'D7';
+var APP_VERSION = 'D8';
 // Per-app settings (a separate build may replace this line): storage key prefix, display name, built-in approved memorized list
 var APP = {store:'entrydidi2.', name:'Entry Didi', builtinMem:null};
 var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -243,12 +250,14 @@ function renderHome(){
     '<button class="big alt" data-t="deposit">Deposit</button>'+
     '<button class="big alt2" data-t="transfer">Transfer</button>'+
     (mem.length?'<button class="big alt3" id="toMem">⭐ Memorized ('+mem.length+')</button>':'<button class="big alt3" id="pasteMem">📋 Paste my list</button>')+
+    tripSwitchHTML()+
     '<div class="nav"><button class="back" id="toList">Saved entries &amp; export'+(n?' ('+n+' new)':'')+'</button><div class="ver">Version '+APP_VERSION+'</div></div>';
   flash='';
   app.querySelectorAll('[data-t]').forEach(function(b){ b.onclick=function(){ startEntry(b.dataset.t); }; });
   $('toList').onclick=function(){ screen='list'; render(); };
   if($('toMem')) $('toMem').onclick=function(){ screen='memlist'; render(); };
   if($('pasteMem')) $('pasteMem').onclick=pasteMyList;
+  bindTripSwitch();
 }
 // ---------- private list: copy (from the link page) and paste (in the installed app) ----------
 function addImported(list){
@@ -300,6 +309,7 @@ function startEntry(t){
   draft = {type:t, step:0, v:{currency: (CURRENCIES.indexOf(last.currency)>=0?last.currency:DEFAULT_CUR), date: today()}};
   if(last.entity) draft.v.entity = last.entity;
   else if(lists.entities && lists.entities.length===1) draft.v.entity = lists.entities[0]; // only one entity in the private link (Didi)
+  applyTrip(draft);
   editing=false; save('draft', draft); screen='field'; render();
 }
 function curField(){ return FIELDS[draft.type][draft.step]; }
@@ -310,7 +320,12 @@ function renderField(){
     app.className='fixedh';
     var ln = listFor(key), opts = lists[ln].slice();
     if(key==='to_account') opts = opts.filter(function(x){ return x!==draft.v.account; });
-    h += '<div class="scrollarea" id="opts">'+opts.map(function(o){ return '<button class="opt'+(o===v?' sel':'')+'" data-v="'+esc(o)+'">'+esc(o)+'</button>'; }).join('')+'</div>';
+    var sug = (key==='category' && draft.type!=='transfer') ? suggestedCats(draft.v.payee) : [];
+    var rest = opts.filter(function(o){ return sug.indexOf(o)<0; });
+    function obtn(o, isSug){ return '<button class="opt'+(isSug?' sug':'')+(o===v?' sel':'')+'" data-v="'+esc(o)+'">'+esc(o)+'</button>'; }
+    h += '<div class="scrollarea" id="opts">'+
+      (sug.length ? '<div class="optlab">Usual for '+esc(draft.v.payee)+'</div>'+sug.map(function(o){ return obtn(o,true); }).join('')+(rest.length?'<div class="optlab">All categories</div>':'') : '')+
+      rest.map(function(o){ return obtn(o,false); }).join('')+'</div>';
     h += '<input id="inp" placeholder="Search or add new…" autocomplete="off" autocapitalize="words" value="">';
   } else if(kind==='date'){
     h += '<input id="inp" type="date" value="'+esc(v||today())+'">'+
@@ -336,7 +351,17 @@ function renderField(){
   if(optBox){ var allOpts=[].slice.call(optBox.querySelectorAll('.opt')); inp.addEventListener('input',function(){
     var order=matchSort(allOpts.map(function(b){ return b.dataset.v; }), inp.value), byV={};
     allOpts.forEach(function(b){ b.style.display='none'; byV[b.dataset.v]=b; });
-    order.forEach(function(x){ var b=byV[x]; b.style.display=''; optBox.appendChild(b); });
+    var labs=[].slice.call(optBox.querySelectorAll('.optlab'));
+    if(!inp.value.trim() && labs.length){ // back to the grouped order: usual for this payee first, then all categories
+      var sugB=allOpts.filter(function(b){ return b.classList.contains('sug'); }), restB=allOpts.filter(function(b){ return !b.classList.contains('sug'); });
+      optBox.appendChild(labs[0]); sugB.forEach(function(b){ b.style.display=''; optBox.appendChild(b); });
+      if(labs[1]) optBox.appendChild(labs[1]); restB.forEach(function(b){ b.style.display=''; optBox.appendChild(b); });
+    } else {
+      labs.forEach(function(l){ l.style.display='none'; });
+      if(sug.length){ order=order.filter(function(x){ return sug.indexOf(x)>=0; }).concat(order.filter(function(x){ return sug.indexOf(x)<0; })); }
+      order.forEach(function(x){ var b=byV[x]; b.style.display=''; optBox.appendChild(b); });
+    }
+    labs.forEach(function(l){ if(!inp.value.trim()) l.style.display=''; });
     optBox.scrollTop=0; }); }
   app.querySelectorAll('[data-c]').forEach(function(b){ b.onclick=function(){ draft.v.currency=b.dataset.c; draft.v.amount=inp.value; save('draft',draft); renderField(); }; });
   app.querySelectorAll('[data-d]').forEach(function(b){ b.onclick=function(){ var d=new Date(); d.setDate(d.getDate()+(+b.dataset.d)); inp.value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); $('dshow').textContent=fmtDate(inp.value); }; });
@@ -541,18 +566,49 @@ function memorizedFor(payee){
   var n=String(payee||'').trim().toLowerCase(); if(!n) return null;
   return mem.find(function(m){ return m.type!=='transfer' && String(m.payee||'').trim().toLowerCase()===n; }) || null;
 }
+// D8 item 03: a payee with "other" categories -> Categoria stays blank; usual + other go to the top of the category list.
+function suggestedCats(payee){
+  var m=memorizedFor(payee); if(!m || !Array.isArray(m.other) || !m.other.length) return [];
+  var out=[]; [m.category].concat(m.other).forEach(function(c){ if(c && out.indexOf(c)<0) out.push(c); });
+  return out;
+}
+// D8 item 04: "Viaje Doña Sol" switch on the first screen (saved on the phone until switched off).
+function tripOn(){ return load('drTrip', false)===true; }
+function tripTag(dateStr){ var y=String(dateStr||today()).slice(2,4); return 'RD 20'+y; }
+function addTag(tags, t){
+  var a=String(tags||'').split(';').map(function(x){ return x.trim(); }).filter(Boolean);
+  if(a.indexOf(t)<0) a.unshift(t);
+  return a.join('; ');
+}
+function applyTrip(d){
+  if(!d || !tripOn()) return;
+  d.v.tags=addTag(d.v.tags, tripTag(d.v.date));
+  if(d.type!=='transfer') d.v.category='Doña Sol'; // transfers into the stash stay transfers (tag only)
+}
+function tripSwitchHTML(){
+  var on=tripOn();
+  return '<button class="trip'+(on?' on':'')+'" id="drTrip" role="switch" aria-checked="'+(on?'true':'false')+'"><span>🌴 Viaje Doña Sol</span><span class="st">'+(on?'ON':'OFF')+'</span></button>';
+}
+function bindTripSwitch(){
+  var b=$('drTrip'); if(!b) return;
+  b.onclick=function(){ save('drTrip', !tripOn()); render(); };
+}
 function fillFromMemorized(payee){
   if(!draft || draft.type==='transfer') return;
   var m=memorizedFor(payee); if(!m) return;
   if(m.account) draft.v.account=m.account;
-  if(m.category) draft.v.category=m.category;
   if(m.entity && !draft.v.entity) draft.v.entity=m.entity;
+  if(tripOn()){ draft.v.category='Doña Sol'; }
+  else if(suggestedCats(payee).length){ draft.v.category=''; }
+  else if(m.category) draft.v.category=m.category;
 }
 function recall(id){
   var m=mem.find(function(x){return x.id===id;}); if(!m) return;
   var v={currency:(CURRENCIES.indexOf(m.currency)>=0?m.currency:DEFAULT_CUR), date:today(), check:'', amount:''};
   MEM_KEYS.forEach(function(k){ v[k]=m[k]||''; });
   draft={type:m.type, step:0, v:v, fromMem:id};
+  if(tripOn()) applyTrip(draft);
+  else if(suggestedCats(m.payee).length) draft.v.category='';
   draft.step=FIELDS[m.type].findIndex(function(f){return f[0]==='amount';}); editing=true; screen='field'; // always ask the amount first
   save('draft',draft); render(); window.scrollTo(0,0);
 }
@@ -642,6 +698,7 @@ function memorizedFromData(data){
     MEM_KEYS.forEach(function(k){ m[k]=String(x[k]==null?'':x[k]).trim().slice(0,80); });
     if(!m.payee) return;
     m.name=String(x.name||'').trim().slice(0,60) || m.payee;
+    if(Array.isArray(x.other)) m.other=x.other.map(function(o){ return String(o==null?'':o).trim().slice(0,80); }).filter(Boolean);
     out.push(m);
   });
   return out;
