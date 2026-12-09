@@ -115,11 +115,6 @@ textarea{font:inherit;font-size:16px;width:100%;min-height:120px;padding:10px;bo
 .card.e11 .vl .muted{font-weight:400}
 .card.e11 .tapln{border:1px dashed #c98a12}
 h1.cardtitle{font-size:26px;margin:2px 0 8px}
-/* D8: Viaje Doña Sol switch and suggested categories */
-.trip{display:flex;justify-content:space-between;align-items:center;width:100%;padding:12px 16px;margin:0 0 12px;font-size:21px;font-weight:700;background:#fff;color:#111;border:3px solid #999;border-radius:14px}
-.trip .st{padding:4px 14px;border-radius:20px;background:#eee;color:#555;font-size:19px}
-.trip.on{border-color:#1f5f3f;background:#e3f2e6}
-.trip.on .st{background:#1f5f3f;color:#fff}
 .opt.sug{border-color:#c98a12;background:#fff6d6}
 .optlab{font-size:17px;font-weight:700;color:#555;margin:4px 0 6px}
 </style>
@@ -140,7 +135,7 @@ var PROMPT = {entity:'Entity?',date:'Date?',check:'Check #?',payee:'Payee?',acco
 var CURRENCIES = ['USD','RD$']; // Didi: dollars and Dominican pesos
 var DEFAULT_CUR = 'USD';
 var TYPE_LABEL = {expense:'Expense',deposit:'Deposit',transfer:'Transfer'};
-var APP_VERSION = 'D8';
+var APP_VERSION = 'D9';
 // Per-app settings (a separate build may replace this line): storage key prefix, display name, built-in approved memorized list
 var APP = {store:'entrydidi2.', name:'Entry Didi', builtinMem:null};
 var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -230,7 +225,6 @@ function renderInner(){
   if(screen==='memlist') return renderMemList();
   if(screen==='memmanage') return renderMemManage();
   if(screen==='memimport') return renderMemImport();
-  if(screen==='meminstall') return renderMemInstall();
   if(screen==='mempaste') return renderMemPaste();
   if(screen==='home') return renderHome();
   if(screen==='field') return renderField();
@@ -249,15 +243,12 @@ function renderHome(){
     '<button class="big" data-t="expense">Expense</button>'+
     '<button class="big alt" data-t="deposit">Deposit</button>'+
     '<button class="big alt2" data-t="transfer">Transfer</button>'+
-    (mem.length?'<button class="big alt3" id="toMem">⭐ Memorized ('+mem.length+')</button>':'<button class="big alt3" id="pasteMem">📋 Paste my list</button>')+
-    tripSwitchHTML()+
+    (!(lists.payees||[]).length?'<button class="big alt3" id="pasteMem">📋 Paste my list</button>':'')+
     '<div class="nav"><button class="back" id="toList">Saved entries &amp; export'+(n?' ('+n+' new)':'')+'</button><div class="ver">Version '+APP_VERSION+'</div></div>';
   flash='';
   app.querySelectorAll('[data-t]').forEach(function(b){ b.onclick=function(){ startEntry(b.dataset.t); }; });
   $('toList').onclick=function(){ screen='list'; render(); };
-  if($('toMem')) $('toMem').onclick=function(){ screen='memlist'; render(); };
   if($('pasteMem')) $('pasteMem').onclick=pasteMyList;
-  bindTripSwitch();
 }
 // ---------- private list: copy (from the link page) and paste (in the installed app) ----------
 function addImported(list){
@@ -271,8 +262,8 @@ function applyIncoming(t){
   if(!owner && !L && !MZ) throw new Error('empty');
   if(owner) save('owner', owner);
   markLink(t);
-  if(L||MZ){ applyLists(L, MZ); return {hasLists:true, msg: MZ ? '✓ Payees, categories and memorized payees are ready.' : '✓ Payees and categories are ready.'}; }
-  return {hasLists:false, msg: owner ? '✓ Name saved' : '✓'};
+  if(L||MZ){ applyLists(L, MZ); return {hasLists:true, msg:''}; }
+  return {hasLists:false, msg:''};
 }
 function pasteMyList(){
   function manual(msg){ listFlash=msg||''; screen='mempaste'; render(); }
@@ -293,23 +284,10 @@ function renderMemPaste(){
   $('txt').addEventListener('input', tryIt); $('txt').addEventListener('paste', function(){ setTimeout(tryIt,0); });
   $('back').onclick=function(){ screen='home'; render(); };
 }
-function renderMemInstall(){
-  var nm=esc(APP.name);
-  var how = deferredInstall ? '<button class="big" id="inst">Install '+nm+'</button>' :
-    isIOS() ? '<p class="hint step">Tap <b>•••</b> at the bottom right, then <b>Share</b>, then scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</p><p class="hint">(Older iPhones: tap <b>Share ⬆︎</b> at the bottom, then <b>Add to Home Screen</b>, then <b>Add</b>.)</p>' :
-    '<p class="hint step">Tap the menu <b>⋮</b> at the top right, then <b>Install app</b> or <b>Add to Home screen</b>.</p>';
-  app.innerHTML = hdr('')+'<div class="okmsg" style="font-size:20px">'+(listFlash?esc(listFlash):'✓ Payees and categories are ready.')+'</div>'+
-    '<h1 class="sm">Now put '+nm+' on your Home Screen</h1>'+how+
-    '<p class="hint step">Then open <b>'+nm+'</b> from your Home Screen. The two lists will be there.</p>'+
-    '<div class="nav tight"><div class="btns"><button class="b-bk" id="here">Use it here instead</button></div></div>';
-  if($('inst')) $('inst').onclick=function(){ var d=deferredInstall; deferredInstall=null; d.prompt(); d.userChoice.then(function(){ render(); }, function(){ render(); }); };
-  $('here').onclick=function(){ flash=listFlash||'✓ Payees and categories are ready.'; screen='home'; render(); };
-}
 function startEntry(t){
   draft = {type:t, step:0, v:{currency: (CURRENCIES.indexOf(last.currency)>=0?last.currency:DEFAULT_CUR), date: today()}};
   if(last.entity) draft.v.entity = last.entity;
   else if(lists.entities && lists.entities.length===1) draft.v.entity = lists.entities[0]; // only one entity in the private link (Didi)
-  applyTrip(draft);
   editing=false; save('draft', draft); screen='field'; render();
 }
 function curField(){ return FIELDS[draft.type][draft.step]; }
@@ -451,12 +429,11 @@ function renderView(justSaved){
   app.innerHTML = hdr(justSaved?'Saved ✓':(e.exported_at?'Exported':'Not exported'))+'<h1 class="sm cardtitle">'+esc(cardTitle(e))+'</h1>'+cardHTML(e)+
     '<div class="nav tight">'+(justSaved?
       '<div class="btns"><button class="b-go" id="done">Continue</button><button class="b-ed" id="edit">Edit</button></div>'+
-      (memFlash?'<div class="okmsg">'+esc(memFlash)+'</div>':'<div class="btns"><button class="b-mem" id="memo">⭐ Memorize this</button></div><div class="gatemsg" id="gm-memo" role="status" aria-live="polite"></div>')+
       '<p class="hint">Continue for a new entry. Edit to change this one. To delete it later, use Saved entries.</p>':
       '<div class="btns"><button class="b-ed" id="edit">Edit</button><button class="b-del" id="del">Delete</button><button class="b-bk" id="back">Back</button></div>')+'</div>';
   $('edit').onclick=function(){ memFlash=''; editSaved(e.id); };
   if(justSaved){ $('done').onclick=function(){ memFlash=''; screen='home'; render(); };
-    if($('memo')) $('memo').onclick=function(){ gateTap('memo', $('gm-memo'), this, function(){ var miss=memMissing(e); if(miss){ $('gm-memo').textContent=miss; } else memorize(e); }); }; }
+  }
   else {
     $('del').onclick=function(){ if(confirm('Delete this entry?')){ entries=entries.filter(function(x){return x.id!==e.id;}); save('entries',entries); screen='list'; render(); } };
     $('back').onclick=function(){ screen='list'; render(); };
@@ -572,34 +549,12 @@ function suggestedCats(payee){
   var out=[]; [m.category].concat(m.other).forEach(function(c){ if(c && out.indexOf(c)<0) out.push(c); });
   return out;
 }
-// D8 item 04: "Viaje Doña Sol" switch on the first screen (saved on the phone until switched off).
-function tripOn(){ return load('drTrip', false)===true; }
-function tripTag(dateStr){ var y=String(dateStr||today()).slice(2,4); return 'RD 20'+y; }
-function addTag(tags, t){
-  var a=String(tags||'').split(';').map(function(x){ return x.trim(); }).filter(Boolean);
-  if(a.indexOf(t)<0) a.unshift(t);
-  return a.join('; ');
-}
-function applyTrip(d){
-  if(!d || !tripOn()) return;
-  d.v.tags=addTag(d.v.tags, tripTag(d.v.date));
-  if(d.type!=='transfer') d.v.category='Doña Sol'; // transfers into the stash stay transfers (tag only)
-}
-function tripSwitchHTML(){
-  var on=tripOn();
-  return '<button class="trip'+(on?' on':'')+'" id="drTrip" role="switch" aria-checked="'+(on?'true':'false')+'"><span>🌴 Viaje Doña Sol</span><span class="st">'+(on?'ON':'OFF')+'</span></button>';
-}
-function bindTripSwitch(){
-  var b=$('drTrip'); if(!b) return;
-  b.onclick=function(){ save('drTrip', !tripOn()); render(); };
-}
 function fillFromMemorized(payee){
   if(!draft || draft.type==='transfer') return;
   var m=memorizedFor(payee); if(!m) return;
   if(m.account) draft.v.account=m.account;
   if(m.entity && !draft.v.entity) draft.v.entity=m.entity;
-  if(tripOn()){ draft.v.category='Doña Sol'; }
-  else if(suggestedCats(payee).length){ draft.v.category=''; }
+  if(suggestedCats(payee).length){ draft.v.category=''; }
   else if(m.category) draft.v.category=m.category;
 }
 function recall(id){
@@ -607,8 +562,7 @@ function recall(id){
   var v={currency:(CURRENCIES.indexOf(m.currency)>=0?m.currency:DEFAULT_CUR), date:today(), check:'', amount:''};
   MEM_KEYS.forEach(function(k){ v[k]=m[k]||''; });
   draft={type:m.type, step:0, v:v, fromMem:id};
-  if(tripOn()) applyTrip(draft);
-  else if(suggestedCats(m.payee).length) draft.v.category='';
+  if(suggestedCats(m.payee).length) draft.v.category='';
   draft.step=FIELDS[m.type].findIndex(function(f){return f[0]==='amount';}); editing=true; screen='field'; // always ask the amount first
   save('draft',draft); render(); window.scrollTo(0,0);
 }
@@ -752,7 +706,7 @@ function renderMemImport(){
     '<div class="btns"><button class="b-go" id="chk">Check</button></div><div class="btns"><label class="b-bk" style="flex:1;text-align:center;padding:14px 6px;border-radius:14px;font-size:19px;font-weight:600">Choose file<input type="file" id="file" accept=".json,application/json,text/plain" style="display:none"></label></div>'+
     '<p class="hint" id="err"></p><div class="nav tight"><div class="btns"><button class="b-bk" id="back">Back</button></div></div>';
   app.innerHTML=h;
-  function tryIt(txt){ try{ var dd=parseMemData(txt), MZ=memorizedFromData(dd), LL=listsFromMemData(dd,false); if(!LL && !MZ) throw new Error('empty'); applyLists(LL, MZ); listFlash= MZ ? '✓ Payees, categories and memorized payees are ready.' : '✓ Payees and categories are ready.'; flash=listFlash; pendingImport=null; screen='home'; render(); }catch(e){ $('err').textContent='Could not read that list.'; } }
+  function tryIt(txt){ try{ var dd=parseMemData(txt), MZ=memorizedFromData(dd), LL=listsFromMemData(dd,false); if(!LL && !MZ) throw new Error('empty'); applyLists(LL, MZ); listFlash=''; flash=''; pendingImport=null; screen='home'; render(); }catch(e){ $('err').textContent='Could not read that list.'; } }
   $('chk').onclick=function(){ tryIt($('txt').value); };
   $('file').onchange=function(){ var f=this.files[0]; if(!f) return; var r=new FileReader(); r.onload=function(){ tryIt(r.result); }; r.readAsText(f); };
   $('back').onclick=function(){ screen='memmanage'; render(); };
@@ -773,13 +727,11 @@ function checkHashImport(){
   if(owner) save('owner', owner);
   var fresh = done.indexOf(key)<0;
   if(fresh){
-    if(L || MZ){ var n=applyLists(L, MZ); listFlash= MZ ? '✓ Payees, categories and memorized payees are ready.' : '✓ Payees and categories are ready.'; flash=listFlash; installCount=n.payees+n.categories; }
-    else if(owner){ listFlash='✓ Name saved'; flash=listFlash; installCount=0; }
+    if(L || MZ){ var n=applyLists(L, MZ); listFlash=''; flash=''; installCount=n.payees+n.categories; }
+    else if(owner){ listFlash=''; flash=''; installCount=0; }
     done.push(key); save('links',done);
   } else { installCount=L?((L.payees||[]).length+(L.categories||[]).length):0; }
-  if(isStandalone()) return (fresh && (L||MZ)) ? 'home' : (fresh && owner) ? 'home' : false;
-  if(L||MZ) return 'meminstall';
-  return (fresh && owner) ? 'home' : false;
+  return (fresh && (L||MZ||owner)) ? 'home' : false;
 }
 
 // ---------- list & export ----------
@@ -852,7 +804,7 @@ function navSync(){
   if(screen==='home') return rewind(0);
   if(screen==='saved') return rewind(0, snap());
   for(var i=top-1;i>=0;i--){ if(stk[i].k===k) return rewind(i); }
-  if(stk[top].s==='memimport' || stk[top].s==='meminstall') return rewind(top-1, snap()); // the import screen is not kept in Back history
+  if(stk[top].s==='memimport') return rewind(top-1, snap()); // the import screen is not kept in Back history
   doPush(snap());
 }
 window.addEventListener('popstate', function(ev){
